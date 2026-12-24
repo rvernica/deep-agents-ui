@@ -110,8 +110,28 @@ NEXT_PUBLIC_ASSISTANT_ID="agent"
 ```
 
 Rebuild and restart after changing them. The proxy ends a request after 10
-minutes without data. It has no login of its own: anyone who can open the UI can
-call the LangGraph API.
+minutes without data. It doesn't check who is calling: anyone who can reach the
+UI server can send requests to the LangGraph API.
+
+### Optional: Login
+
+To sign users in with OpenID Connect, set both of these along with
+`NEXT_PUBLIC_DEPLOYMENT_URL` and `NEXT_PUBLIC_ASSISTANT_ID`, then rebuild:
+
+```env
+NEXT_PUBLIC_OIDC_AUTHORITY="https://sso.example.com/realms/example"
+NEXT_PUBLIC_OIDC_CLIENT_ID="deep-agents-ui"
+```
+
+Register the client with the provider as a public client that uses the
+authorization code flow with PKCE. The UI's address, ending in `/` (for example
+`https://agents.example.com/agent/`), is both its redirect address and its
+post-logout redirect address.
+
+The UI sends `Authorization: Bearer <access token>` with every API request. The
+LangGraph server has to verify the token, and answer 401 to a missing or invalid
+one and 403 to a user who isn't allowed. The settings dialog is hidden, and
+saved settings are ignored.
 
 ### Usage
 

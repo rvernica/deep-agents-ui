@@ -7,7 +7,8 @@ import { ConfigDialog } from "@/app/components/ConfigDialog";
 import { Button } from "@/components/ui/button";
 import { Assistant } from "@langchain/langgraph-sdk";
 import { ClientProvider, useClient } from "@/providers/ClientProvider";
-import { Settings, MessagesSquare, SquarePen } from "lucide-react";
+import { LoginProvider, useLogin } from "@/providers/LoginProvider";
+import { Settings, MessagesSquare, SquarePen, LogOut } from "lucide-react";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -31,6 +32,7 @@ function HomePageInner({
   handleSaveConfig,
 }: HomePageInnerProps) {
   const client = useClient();
+  const login = useLogin();
   const [threadId, setThreadId] = useQueryState("threadId");
   const [sidebar, setSidebar] = useQueryState("sidebar");
 
@@ -104,12 +106,14 @@ function HomePageInner({
 
   return (
     <>
-      <ConfigDialog
-        open={configDialogOpen}
-        onOpenChange={setConfigDialogOpen}
-        onSave={handleSaveConfig}
-        initialConfig={config}
-      />
+      {!login && (
+        <ConfigDialog
+          open={configDialogOpen}
+          onOpenChange={setConfigDialogOpen}
+          onSave={handleSaveConfig}
+          initialConfig={config}
+        />
+      )}
       <div className="flex h-screen flex-col">
         <header className="flex h-16 items-center justify-between border-b border-border px-6">
           <div className="flex items-center gap-4">
@@ -136,14 +140,16 @@ function HomePageInner({
               <span className="font-medium">Assistant:</span>{" "}
               {config.assistantId}
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setConfigDialogOpen(true)}
-            >
-              <Settings className="mr-2 h-4 w-4" />
-              Settings
-            </Button>
+            {!login && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setConfigDialogOpen(true)}
+              >
+                <Settings className="mr-2 h-4 w-4" />
+                Settings
+              </Button>
+            )}
             <Button
               variant="outline"
               size="sm"
@@ -154,6 +160,21 @@ function HomePageInner({
               <SquarePen className="mr-2 h-4 w-4" />
               New Thread
             </Button>
+            {login && (
+              <>
+                <span className="text-sm text-muted-foreground">
+                  {login.name}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={login.signOut}
+                >
+                  <LogOut className="mr-2 h-4 w-4" />
+                  Sign out
+                </Button>
+              </>
+            )}
           </div>
         </header>
 
@@ -287,7 +308,9 @@ export default function HomePage() {
         </div>
       }
     >
-      <HomePageContent />
+      <LoginProvider>
+        <HomePageContent />
+      </LoginProvider>
     </Suspense>
   );
 }
