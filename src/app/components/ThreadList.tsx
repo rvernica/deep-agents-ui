@@ -2,7 +2,14 @@
 
 import { useEffect, useMemo, useState, useRef, useCallback } from "react";
 import { format } from "date-fns";
-import { Loader2, MessageSquare, MoreHorizontal, Pencil, Trash2, X } from "lucide-react";
+import {
+  Loader2,
+  MessageSquare,
+  MoreHorizontal,
+  Pencil,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useQueryState } from "nuqs";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -232,28 +239,31 @@ export function ThreadList({
     onInterruptCountChange?.(interruptedCount);
   }, [interruptedCount, onInterruptCountChange]);
 
-  const handleDeleteThread = useCallback(async (e: React.MouseEvent) => {
-    // Prevent Radix from auto-closing the dialog (which would null out
-    // threadToDelete via onOpenChange before the async operation completes).
-    e.preventDefault();
-    const thread = threadToDelete;
-    if (!thread) return;
-    setIsDeleting(true);
-    setDeleteError(null);
-    try {
-      await client.threads.delete(thread.id);
-      if (currentThreadId === thread.id) {
-        await setCurrentThreadId(null);
+  const handleDeleteThread = useCallback(
+    async (e: React.MouseEvent) => {
+      // Prevent Radix from auto-closing the dialog (which would null out
+      // threadToDelete via onOpenChange before the async operation completes).
+      e.preventDefault();
+      const thread = threadToDelete;
+      if (!thread) return;
+      setIsDeleting(true);
+      setDeleteError(null);
+      try {
+        await client.threads.delete(thread.id);
+        if (currentThreadId === thread.id) {
+          await setCurrentThreadId(null);
+        }
+        await threads.mutate();
+        setIsDeleting(false);
+        setThreadToDelete(null);
+      } catch (error) {
+        console.error("Failed to delete thread:", error);
+        setIsDeleting(false);
+        setDeleteError("Failed to delete thread. Please try again.");
       }
-      await threads.mutate();
-      setIsDeleting(false);
-      setThreadToDelete(null);
-    } catch (error) {
-      console.error("Failed to delete thread:", error);
-      setIsDeleting(false);
-      setDeleteError("Failed to delete thread. Please try again.");
-    }
-  }, [threadToDelete, client, currentThreadId, setCurrentThreadId, threads]);
+    },
+    [threadToDelete, client, currentThreadId, setCurrentThreadId, threads]
+  );
 
   const startRenaming = useCallback((thread: ThreadItem) => {
     isStartingRenameRef.current = true;
@@ -387,7 +397,10 @@ export function ThreadList({
                   <h4 className="m-0 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                     {GROUP_LABELS[group]}
                   </h4>
-                  <div className="flex flex-col gap-1" role="list">
+                  <div
+                    className="flex flex-col gap-1"
+                    role="list"
+                  >
                     {groupThreads.map((thread) => (
                       <div
                         key={thread.id}
@@ -553,7 +566,8 @@ export function ThreadList({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete thread</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete &ldquo;{threadToDelete?.title}&rdquo;? This action cannot be undone.
+              Are you sure you want to delete &ldquo;{threadToDelete?.title}
+              &rdquo;? This action cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           {deleteError && (
