@@ -96,6 +96,23 @@ affects `next dev`; unset means only `localhost` is allowed.
 ALLOWED_DEV_ORIGINS="agents.example.com,other.example.com"
 ```
 
+To serve the UI under a path, and to reach the LangGraph server through the UI
+server, set these in `.env.local`, which both `next build` and `next start` read:
+
+```env
+# Serve the UI at https://agents.example.com/agent
+BASE_PATH="/agent"
+# Proxy <BASE_PATH>/api to a LangGraph server that only the UI server can reach
+LANGGRAPH_PROXY_URL="http://127.0.0.1:2024"
+# Address of that proxy, as the browser sees it
+NEXT_PUBLIC_DEPLOYMENT_URL="https://agents.example.com/agent/api"
+NEXT_PUBLIC_ASSISTANT_ID="agent"
+```
+
+Rebuild and restart after changing them. The proxy ends a request after 10
+minutes without data. It has no login of its own: anyone who can open the UI can
+call the LangGraph API.
+
 ### Usage
 
 You can run your Deep Agents in Debug Mode, which will execute the agent step by step. This will allow you to re-run the specific steps of the agent. This is intended to be used alongside the optimizer.
