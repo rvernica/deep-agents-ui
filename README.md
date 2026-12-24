@@ -124,7 +124,8 @@ NEXT_PUBLIC_OIDC_CLIENT_ID="deep-agents-ui"
 ```
 
 Register the client with the provider as a public client that uses the
-authorization code flow with PKCE. The UI's address, ending in `/` (for example
+authorization code flow with PKCE, and have the provider issue it refresh
+tokens. The UI's address, ending in `/` (for example
 `https://agents.example.com/agent/`), is both its redirect address and its
 post-logout redirect address.
 

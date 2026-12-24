@@ -4,6 +4,7 @@ import {
   UserManager,
   WebStorageStateStore,
 } from "oidc-client-ts";
+import { toast } from "sonner";
 
 const authority = process.env.NEXT_PUBLIC_OIDC_AUTHORITY;
 const clientId = process.env.NEXT_PUBLIC_OIDC_CLIENT_ID;
@@ -11,12 +12,21 @@ const clientId = process.env.NEXT_PUBLIC_OIDC_CLIENT_ID;
 export const loginEnabled = Boolean(authority && clientId);
 
 const MINIMUM_TOKEN_LIFETIME_SECONDS = 30;
+const LOGIN_LOOP_WINDOW_MILLISECONDS = 60_000;
+const QUERY_KEY = "login.query";
+const LOGIN_TIME_KEY = "login.time";
+
+const FORBIDDEN_MESSAGE =
+  "Your account doesn't have access to REVEAL. Ask your administrator.";
+const REJECTED_MESSAGE =
+  "Your sign-in isn't being accepted. Ask your administrator.";
 
 let userManager: UserManager | undefined;
 let renewal: Promise<User> | undefined;
 let departure: Promise<never> | undefined;
+let signingOut: Promise<never> | undefined;
 let signingIn: Promise<User> | undefined;
-let refused = false;
+let refusal: string | null = null;
 const refusalListeners = new Set<() => void>();
 
 /** Return the tab's one UserManager. Call it in the browser only. */
@@ -38,10 +48,8 @@ function getUserManager(): UserManager {
     automaticSilentRenew: false,
   });
   userManager.events.addAccessTokenExpiring(() => {
-    renewTokens().catch((error: Error) =>
-      // The error object can hold the request, refresh token included.
-      console.warn("Failed to renew the access token:", error.message)
-    );
+    // renewTokens reports its own failures.
+    renewTokens().catch(() => {});
   });
   // A page restored by the Back button still waits for the redirect it left by.
   window.addEventListener("pageshow", (event) => {
@@ -67,36 +75,84 @@ function leave(redirect: () => Promise<void>): Promise<never> {
 
 /** Leave the page to sign in, and come back with the same query string. */
 export function startLogin(): Promise<never> {
-  return leave(() =>
-    getUserManager().signinRedirect({ state: window.location.search })
-  );
+  return leave(() => {
+    window.sessionStorage.setItem(QUERY_KEY, window.location.search);
+    return getUserManager().signinRedirect();
+  });
 }
 
 /** End the identity provider's session and return to the app's address. */
 export function signOut(): Promise<never> {
-  return leave(() => getUserManager().signoutRedirect());
+  signingOut ??= leave(async () => {
+    // A renewal that finishes after the sign-out would store its tokens.
+    await renewal?.catch(() => {});
+    await getUserManager().signoutRedirect();
+  }).catch((error) => {
+    signingOut = undefined;
+    throw error;
+  });
+  return signingOut;
 }
 
-/** Get new tokens with the refresh token, or start the login. */
-async function requestTokens(): Promise<User> {
+/** Show the message in place of the app. */
+function refuse(message: string): void {
+  refusal = message;
+  refusalListeners.forEach((listener) => listener());
+}
+
+/**
+ * Replace a signed-in user's tokens through a new login. Refuse the user
+ * instead if they have only just logged in, so that tokens which are never
+ * accepted can't send the browser back and forth.
+ */
+function startLoginAgain(): Promise<never> {
+  const loginTime = Number(window.sessionStorage.getItem(LOGIN_TIME_KEY));
+  if (Date.now() - loginTime < LOGIN_LOOP_WINDOW_MILLISECONDS) {
+    refuse(REJECTED_MESSAGE);
+    throw new Error(REJECTED_MESSAGE);
+  }
+  return startLogin();
+}
+
+/**
+ * Get new tokens with the refresh token, or start the login. Concurrent callers
+ * share one renewal.
+ */
+async function renewTokens(): Promise<User> {
   const manager = getUserManager();
   const user = await manager.getUser();
-  if (!user?.refresh_token) return startLogin();
+  if (signingOut) return signingOut;
+  if (!user) return startLogin();
+  if (!user.refresh_token) return startLoginAgain();
+
+  // The shared promise is the token request alone: sign-out waits for it, so it
+  // can't itself wait for a redirect.
+  renewal ??= manager
+    .signinSilent()
+    .then((renewed) => renewed!)
+    .finally(() => {
+      renewal = undefined;
+    });
   try {
-    return (await manager.signinSilent())!;
+    return await renewal;
   } catch (error) {
+    if (signingOut) return signingOut;
     // The identity provider refused the refresh token.
-    if (error instanceof ErrorResponse) return startLogin();
+    if (error instanceof ErrorResponse && error.error === "invalid_grant") {
+      return startLoginAgain();
+    }
+    // The error can hold the request, refresh token included, and callers log it.
+    if (error instanceof ErrorResponse) {
+      Object.assign(error, { form: undefined });
+    }
+    toast.error(
+      `Failed to renew the access token: ${(error as Error).message}`,
+      {
+        id: "token-renewal",
+      }
+    );
     throw error;
   }
-}
-
-/** Renew the tokens. Concurrent callers share one renewal. */
-function renewTokens(): Promise<User> {
-  renewal ??= requestTokens().finally(() => {
-    renewal = undefined;
-  });
-  return renewal;
 }
 
 /**
@@ -128,8 +184,8 @@ export async function authorizeRequest(
 
 /**
  * Send an authorized API request. Renew the token and send the request once
- * more on a 401, which the API answers before acting on a request. Record a
- * 403 as the API refusing this user.
+ * more on a 401, which the API answers before acting on a request. Refuse the
+ * user if the API answers 401 to the renewed token, or 403.
  */
 export async function fetchWithLogin(
   url: URL,
@@ -139,17 +195,15 @@ export async function fetchWithLogin(
   if (response.status === 401) {
     const user = await renewTokens();
     response = await fetch(url, withToken(init, user.access_token));
+    if (response.status === 401) refuse(REJECTED_MESSAGE);
   }
-  if (response.status === 403) {
-    refused = true;
-    refusalListeners.forEach((listener) => listener());
-  }
+  if (response.status === 403) refuse(FORBIDDEN_MESSAGE);
   return response;
 }
 
-/** Tell whether the API has refused this user. */
-export function isRefused(): boolean {
-  return refused;
+/** Return why the API or the login refuses this user, or null. */
+export function getRefusal(): string | null {
+  return refusal;
 }
 
 /** Call the listener on a refusal. Return a function that unsubscribes. */
@@ -162,12 +216,10 @@ export function subscribeToRefusal(listener: () => void): () => void {
  * Replace the identity provider's response parameters in the address with the
  * query string that the page had before the login.
  */
-function restoreAddress(query: unknown): void {
-  window.history.replaceState(
-    null,
-    "",
-    `${window.location.pathname}${typeof query === "string" ? query : ""}`
-  );
+function restoreAddress(): void {
+  const query = window.sessionStorage.getItem(QUERY_KEY) ?? "";
+  window.sessionStorage.removeItem(QUERY_KEY);
+  window.history.replaceState(null, "", `${window.location.pathname}${query}`);
 }
 
 /** Redeem the identity provider's response, or find the user's session. */
@@ -184,11 +236,10 @@ async function completeSignIn(): Promise<User> {
 
   try {
     const user = await getUserManager().signinRedirectCallback();
-    restoreAddress(user.state);
+    window.sessionStorage.setItem(LOGIN_TIME_KEY, String(Date.now()));
     return user;
-  } catch (error) {
-    restoreAddress(error instanceof ErrorResponse ? error.state : undefined);
-    throw error;
+  } finally {
+    restoreAddress();
   }
 }
 

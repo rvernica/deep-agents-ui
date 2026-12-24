@@ -12,7 +12,7 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
-  isRefused,
+  getRefusal,
   loginEnabled,
   signIn,
   signOut,
@@ -36,14 +36,14 @@ function Notice({ children }: { children: ReactNode }) {
   );
 }
 
-/** Sign the user in, and render the children unless the API refuses them. */
+/** Sign the user in, and render the children unless the user is refused. */
 function RequireLogin({ children }: { children: ReactNode }) {
   const [name, setName] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const refused = useSyncExternalStore(
+  const refusal = useSyncExternalStore(
     subscribeToRefusal,
-    isRefused,
-    () => false
+    getRefusal,
+    () => null
   );
 
   useEffect(() => {
@@ -92,13 +92,10 @@ function RequireLogin({ children }: { children: ReactNode }) {
     );
   }
 
-  if (refused) {
+  if (refusal !== null) {
     return (
       <Notice>
-        <p>
-          Your account doesn&apos;t have access to REVEAL. Ask your
-          administrator.
-        </p>
+        <p>{refusal}</p>
         <Button
           variant="outline"
           onClick={login.signOut}

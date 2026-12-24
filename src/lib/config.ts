@@ -29,9 +29,7 @@ export function getConfig(): StandaloneConfig | null {
     return {
       deploymentUrl,
       assistantId,
-      langsmithApiKey: loginEnabled
-        ? undefined
-        : process.env.NEXT_PUBLIC_LANGSMITH_API_KEY,
+      langsmithApiKey: process.env.NEXT_PUBLIC_LANGSMITH_API_KEY,
     };
   }
 
