@@ -78,7 +78,8 @@ export function useChat({
   const latestSend = useRef({ started: false, stopped: false });
   const latestError = useRef<{ error: unknown; started: boolean }>(undefined);
 
-  // Only a stream that isn't aborted reports a run, so it is the latest one.
+  // An aborted stream doesn't report a run, so this is the latest send, or a run
+  // that the SDK rejoins.
   const markRunStarted = () => {
     latestSend.current.started = true;
   };
