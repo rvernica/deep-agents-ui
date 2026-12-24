@@ -37,20 +37,25 @@ export const MarkdownContent = React.memo<MarkdownContentProps>(
                 </code>
               );
             },
-            pre({ children, node }: { children?: React.ReactNode; node?: Element }) {
+            pre({
+              children,
+              node,
+            }: {
+              children?: React.ReactNode;
+              node?: Element;
+            }) {
               // Extract language from the <code> child's hast node
               const codeNode = node?.children?.find(
                 (child): child is Element =>
                   child.type === "element" && child.tagName === "code"
               );
               const classNames = codeNode?.properties?.className;
-              const langClass =
-                Array.isArray(classNames)
-                  ? classNames.find(
-                      (cls): cls is string =>
-                        typeof cls === "string" && /^language-/.test(cls)
-                    )
-                  : undefined;
+              const langClass = Array.isArray(classNames)
+                ? classNames.find(
+                    (cls): cls is string =>
+                      typeof cls === "string" && /^language-/.test(cls)
+                  )
+                : undefined;
               const match = langClass ? /language-(\w+)/.exec(langClass) : null;
 
               return (
@@ -80,7 +85,7 @@ export const MarkdownContent = React.memo<MarkdownContentProps>(
                       {getCodeText(codeNode).replace(/\n$/, "")}
                     </SyntaxHighlighter>
                   ) : (
-                    <div className="bg-surface whitespace-pre-wrap rounded-md p-4 font-mono text-[0.875rem] [&_code]:bg-transparent [&_code]:p-0 [&_code]:rounded-none [&_code]:text-inherit">
+                    <div className="bg-surface whitespace-pre-wrap rounded-md p-4 font-mono text-[0.875rem] [&_code]:rounded-none [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit">
                       {children}
                     </div>
                   )}
