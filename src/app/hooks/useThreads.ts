@@ -88,9 +88,10 @@ export function useThreads(props: {
       return threads.map((thread): ThreadItem => {
         const metadata = thread.metadata as Record<string, unknown> | undefined;
         // Empty string means "cleared" — fall back to auto-derived title
-        const customName = typeof metadata?.custom_name === "string" && metadata.custom_name
-          ? metadata.custom_name
-          : undefined;
+        const customName =
+          typeof metadata?.custom_name === "string" && metadata.custom_name
+            ? metadata.custom_name
+            : undefined;
 
         let title = "Untitled Thread";
         let description = "";
