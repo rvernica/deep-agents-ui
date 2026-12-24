@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useMemo, ReactNode } from "react";
 import { Client } from "@langchain/langgraph-sdk";
+import { authorizeRequest, fetchWithLogin, loginEnabled } from "@/lib/login";
 
 interface ClientContextValue {
   client: Client;
@@ -21,6 +22,14 @@ export function ClientProvider({
   apiKey,
 }: ClientProviderProps) {
   const client = useMemo(() => {
+    if (loginEnabled) {
+      return new Client({
+        apiUrl: deploymentUrl,
+        defaultHeaders: { "Content-Type": "application/json" },
+        onRequest: authorizeRequest,
+        callerOptions: { fetch: fetchWithLogin },
+      });
+    }
     return new Client({
       apiUrl: deploymentUrl,
       defaultHeaders: {

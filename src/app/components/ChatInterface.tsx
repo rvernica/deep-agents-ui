@@ -93,7 +93,10 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({ assistant }) => {
       }
       const messageText = input.trim();
       if (!messageText || isLoading || submitDisabled) return;
-      sendMessage(messageText);
+      sendMessage(messageText).then((sent) => {
+        // Text typed in the meantime takes precedence.
+        if (!sent) setInput((current) => current || messageText);
+      });
       setInput("");
     },
     [input, isLoading, sendMessage, setInput, submitDisabled]

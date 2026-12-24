@@ -1,3 +1,5 @@
+import { loginEnabled } from "@/lib/login";
+
 export interface StandaloneConfig {
   deploymentUrl: string;
   assistantId: string;
@@ -9,7 +11,9 @@ const CONFIG_KEY = "deep-agent-config";
 export function getConfig(): StandaloneConfig | null {
   if (typeof window === "undefined") return null;
 
-  const stored = localStorage.getItem(CONFIG_KEY);
+  // With the login on, only the build's settings apply, so that the access token
+  // goes to no other API.
+  const stored = loginEnabled ? null : localStorage.getItem(CONFIG_KEY);
   if (stored) {
     try {
       return JSON.parse(stored);
