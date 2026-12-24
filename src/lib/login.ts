@@ -48,8 +48,10 @@ function getUserManager(): UserManager {
     automaticSilentRenew: false,
   });
   userManager.events.addAccessTokenExpiring(() => {
-    // renewTokens reports its own failures.
-    renewTokens().catch(() => {});
+    renewTokens().catch((error: Error) =>
+      // The error object can hold the request, refresh token included.
+      console.warn("Failed to renew the access token:", error.message)
+    );
   });
   // A page restored by the Back button still waits for the redirect it left by.
   window.addEventListener("pageshow", (event) => {
@@ -107,7 +109,9 @@ function refuse(message: string): void {
  */
 function startLoginAgain(): Promise<never> {
   const loginTime = Number(window.sessionStorage.getItem(LOGIN_TIME_KEY));
-  if (Date.now() - loginTime < LOGIN_LOOP_WINDOW_MILLISECONDS) {
+  const elapsed = Date.now() - loginTime;
+  // A negative time means that the clock was set back since the login.
+  if (elapsed >= 0 && elapsed < LOGIN_LOOP_WINDOW_MILLISECONDS) {
     refuse(REJECTED_MESSAGE);
     throw new Error(REJECTED_MESSAGE);
   }
@@ -122,8 +126,7 @@ async function renewTokens(): Promise<User> {
   const manager = getUserManager();
   const user = await manager.getUser();
   if (signingOut) return signingOut;
-  if (!user) return startLogin();
-  if (!user.refresh_token) return startLoginAgain();
+  if (!user?.refresh_token) return startLogin();
 
   // The shared promise is the token request alone: sign-out waits for it, so it
   // can't itself wait for a redirect.
@@ -222,6 +225,16 @@ function restoreAddress(): void {
   window.history.replaceState(null, "", `${window.location.pathname}${query}`);
 }
 
+/**
+ * Remove a user who has no refresh token, and throw. Their access token could
+ * only be replaced through another login each time that it expires.
+ */
+async function requireRefreshToken(user: User): Promise<void> {
+  if (user.refresh_token) return;
+  await getUserManager().removeUser();
+  throw new Error("The identity provider issued no refresh token.");
+}
+
 /** Redeem the identity provider's response, or find the user's session. */
 async function completeSignIn(): Promise<User> {
   const parameters = new URLSearchParams(window.location.search);
@@ -230,6 +243,8 @@ async function completeSignIn(): Promise<User> {
     (parameters.has("code") || parameters.has("error"));
 
   if (!isResponse) {
+    const storedUser = await getUserManager().getUser();
+    if (storedUser) await requireRefreshToken(storedUser);
     await getAccessToken();
     return (await getUserManager().getUser())!;
   }
@@ -237,6 +252,7 @@ async function completeSignIn(): Promise<User> {
   try {
     const user = await getUserManager().signinRedirectCallback();
     window.sessionStorage.setItem(LOGIN_TIME_KEY, String(Date.now()));
+    await requireRefreshToken(user);
     return user;
   } finally {
     restoreAddress();
