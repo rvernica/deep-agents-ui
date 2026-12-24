@@ -75,6 +75,11 @@ function leave(redirect: () => Promise<void>): Promise<never> {
   return departure;
 }
 
+/** Return whether the browser is being sent to the identity provider. */
+export function isLeavingPage(): boolean {
+  return departure !== undefined;
+}
+
 /** Leave the page to sign in, and come back with the same query string. */
 export function startLogin(): Promise<never> {
   return leave(() => {
