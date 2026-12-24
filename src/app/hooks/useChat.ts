@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useStream } from "@langchain/langgraph-sdk/react";
 import {
   type Message,
@@ -27,11 +27,21 @@ export type StateType = {
   ui?: any;
 };
 
-/** Show why a request for a run or for a thread's history failed. */
+const MAXIMUM_REASON_LENGTH = 200;
+
+/**
+ * Show why a request for a run or for a thread's history failed. Show nothing
+ * for a refused user or on a page that is being left, which have their own
+ * screen.
+ */
 function showError(error: unknown): void {
+  if (getRefusal() !== null || isLeavingPage()) return;
   const unchecked =
     loginEnabled && (error as { status?: number }).status === 503;
-  const reason = error instanceof Error ? error.message : String(error);
+  let reason = error instanceof Error ? error.message : String(error);
+  if (reason.length > MAXIMUM_REASON_LENGTH) {
+    reason = `${reason.slice(0, MAXIMUM_REASON_LENGTH)}...`;
+  }
   toast.error(
     unchecked
       ? "The server can't check your sign-in right now. Try again in a few minutes."
@@ -39,6 +49,14 @@ function showError(error: unknown): void {
     // A failed run can report more than one error.
     { id: "run-error" }
   );
+}
+
+/**
+ * Tell the server's error event apart from an HTTP error and from a lost
+ * connection. The SDK doesn't export the event's error class.
+ */
+function isErrorEvent(error: unknown): boolean {
+  return !(error instanceof TypeError) && !("status" in (error as object));
 }
 
 export function useChat({
@@ -53,12 +71,16 @@ export function useChat({
   const [threadId, setThreadId] = useQueryState("threadId");
   const client = useClient();
   const [unsentMessageId, setUnsentMessageId] = useState<string>();
-  const runStarted = useRef(false);
-  const runFailed = useRef(false);
-  const runStopped = useRef(false);
+  // One object for each visit to a chat, which tells two new chats apart.
+  const chat = useMemo(() => ({ threadId }), [threadId]);
+  const chatOnScreen = useRef(chat);
+  chatOnScreen.current = chat;
+  const latestSend = useRef({ started: false, stopped: false });
+  const latestError = useRef<{ error: unknown; started: boolean }>(undefined);
 
+  // Only a stream that isn't aborted reports a run, so it is the latest one.
   const markRunStarted = () => {
-    runStarted.current = true;
+    latestSend.current.started = true;
   };
 
   const stream = useStream<StateType>({
@@ -72,13 +94,21 @@ export function useChat({
     fetchStateHistory: true,
     // Revalidate thread list when stream finishes, errors, or creates new thread
     onFinish: onHistoryRevalidate,
-    onError: (error) => {
+    onError: (error, run) => {
       onHistoryRevalidate?.();
-      runFailed.current = true;
-      // A refused user and a page that is being left show their own screen.
-      if (runStopped.current || getRefusal() !== null || isLeavingPage())
-        return;
-      showError(error);
+      // The SDK would rejoin the failed run, and report its error again.
+      if (run && isErrorEvent(error)) {
+        window.sessionStorage.removeItem(`lg:stream:${run.thread_id}`);
+      }
+      const report = { error, started: run !== undefined };
+      latestError.current = report;
+      // A submit takes its own error before this timeout. The other errors come
+      // from loading a thread's history or from rejoining a run.
+      setTimeout(() => {
+        if (latestError.current !== report) return;
+        latestError.current = undefined;
+        showError(error);
+      });
     },
     onCreated: () => {
       markRunStarted();
@@ -90,17 +120,37 @@ export function useChat({
     experimental_thread: thread,
   });
 
+  /**
+   * Submit to the stream, and show a failure only if the chat that it came from
+   * is still on screen. Resolve to false if it is, and the server started no run.
+   */
   const submit = useCallback(
-    (...parameters: Parameters<typeof stream.submit>) => {
-      runStarted.current = false;
-      runFailed.current = false;
-      runStopped.current = false;
-      return stream.submit(...parameters);
+    async (...[values, options]: Parameters<typeof stream.submit>) => {
+      const origin = chatOnScreen.current;
+      const send = { started: false, stopped: false };
+      latestSend.current = send;
+      // Choosing a new thread's id here ties this send to it.
+      const newThreadId = origin.threadId ? undefined : uuidv4();
+      await stream.submit(values, { ...options, threadId: newThreadId });
+      // The SDK reports a submit's error just before the submit resolves, with
+      // no event in between.
+      const report = latestError.current;
+      latestError.current = undefined;
+
+      const current = chatOnScreen.current;
+      const onScreen =
+        current === origin ||
+        current.threadId === (origin.threadId ?? newThreadId);
+      if (!onScreen) return true;
+      if (report && !send.stopped) showError(report.error);
+      // A submit that is aborted, by a stop or a change of chat, can resolve
+      // without an error.
+      return send.started || report?.started === true;
     },
     [stream]
   );
 
-  /** Send a question. Resolve to false if the server didn't start a run for it. */
+  /** Send a question. Resolve as `submit` does. */
   const sendMessage = useCallback(
     async (content: string) => {
       const newMessage: Message = { id: uuidv4(), type: "human", content };
@@ -115,11 +165,10 @@ export function useChat({
       );
       // Update thread list immediately when sending a message
       onHistoryRevalidate?.();
-      await run;
-      if (!runFailed.current || runStarted.current) return true;
-      // The stream keeps its optimistic values after an error.
-      setUnsentMessageId(newMessage.id);
-      return false;
+      const sent = await run;
+      // The stream keeps its optimistic values after an error or a stop.
+      if (!sent) setUnsentMessageId(newMessage.id);
+      return sent;
     },
     [submit, activeAssistant?.config, onHistoryRevalidate]
   );
@@ -195,7 +244,7 @@ export function useChat({
   );
 
   const stopStream = useCallback(() => {
-    runStopped.current = true;
+    latestSend.current.stopped = true;
     stream.stop();
   }, [stream]);
 
